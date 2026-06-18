@@ -43,6 +43,9 @@ app.command(name="verify")(verify_command)
 app.command(name="check")(check_command)
 app.add_typer(ledger_app, name="ledger")
 
+from ova.cli.commands.recall import recall_command
+app.command(name="recall")(recall_command)
+
 
 if __name__ == "__main__":
     app()
