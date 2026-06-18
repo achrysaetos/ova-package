@@ -1,0 +1,33 @@
+"""OVA CLI — minimal Typer app.
+
+Commands are registered as subagents implement them.
+The app starts with just `init`; other commands are added incrementally.
+"""
+
+from __future__ import annotations
+
+import typer
+
+app = typer.Typer(
+    name="ova",
+    help="Outcome verifier agent — evidence compiler for AI-coded changes.",
+    no_args_is_help=True,
+)
+
+
+@app.callback()
+def _main() -> None:
+    """OVA — evidence compiler for AI-coded changes."""
+    pass
+
+
+@app.command()
+def version() -> None:
+    """Print OVA version."""
+    from ova import __version__
+
+    typer.echo(f"ova {__version__}")
+
+
+if __name__ == "__main__":
+    app()
