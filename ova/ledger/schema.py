@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS contracts (
     intent_raw          TEXT NOT NULL,
     goal                TEXT NOT NULL,
     non_goals           TEXT NOT NULL DEFAULT '[]',
+    invariants          TEXT NOT NULL DEFAULT '[]',
     affected_surfaces   TEXT NOT NULL DEFAULT '[]',
     likely_regressions  TEXT NOT NULL DEFAULT '[]',
     required_evidence   TEXT NOT NULL DEFAULT '[]',

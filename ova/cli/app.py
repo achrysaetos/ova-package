@@ -29,5 +29,9 @@ def version() -> None:
     typer.echo(f"ova {__version__}")
 
 
+from ova.cli.commands.init import init_command
+app.command(name="init")(init_command)
+
+
 if __name__ == "__main__":
     app()
