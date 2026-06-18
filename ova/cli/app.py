@@ -46,6 +46,17 @@ app.add_typer(ledger_app, name="ledger")
 from ova.cli.commands.recall import recall_command
 app.command(name="recall")(recall_command)
 
+mcp_app = typer.Typer(help="MCP server commands.")
+app.add_typer(mcp_app, name="mcp")
+
+
+@mcp_app.command()
+def serve() -> None:
+    """Start the OVA MCP server for agent integration."""
+    from ova.mcp.server import run as run_mcp
+
+    run_mcp()
+
 
 if __name__ == "__main__":
     app()

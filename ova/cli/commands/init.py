@@ -13,6 +13,9 @@ from rich.console import Console
 
 from ova.config import write_default_config
 from ova.ledger.schema import init_db
+from ova.ledger.repository import LedgerRepository
+from ova.memory.sqlite_backend import SqliteMemoryBackend
+from ova.memory.indexer import MemoryIndexer
 from ova.repo.detect import (
     detect_language,
     detect_test_framework,
@@ -45,9 +48,14 @@ def init_command() -> None:
 
     db_path = ova_dir / "ledger.db"
     conn = init_db(db_path)
-    conn.close()
 
     write_default_config(ova_dir)
+
+    repo = LedgerRepository(conn)
+    backend = SqliteMemoryBackend(conn)
+    indexer = MemoryIndexer(backend, repo)
+    facts_count = indexer.index_all(root)
+    conn.close()
 
     framework_label = test_framework if test_framework else "(none)"
     console.print()
@@ -57,4 +65,5 @@ def init_command() -> None:
     console.print(f"Test framework:  {framework_label}")
     console.print(f"Files indexed:   {len(file_tree)}")
     console.print(f"Git history:     {len(git_log)} commits")
+    console.print(f"Memory facts:    {facts_count}")
     console.print()
