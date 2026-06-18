@@ -1,0 +1,225 @@
+"""Tests for the `ova contract` and `ova approve` CLI commands.
+
+The LLM gateway is mocked (no real API calls). Template mode is exercised
+directly via --template. The ledger is a real SQLite DB created by `ova init`.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from typer.testing import CliRunner
+
+from ova.cli.app import app
+from ova.ledger.schema import get_connection
+from ova.models import ContractStatus
+
+
+@pytest.fixture
+def runner() -> CliRunner:
+    return CliRunner()
+
+
+@pytest.fixture
+def ova_repo(tmp_git_repo: Path, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A git repo with `ova init` already run in cwd."""
+    monkeypatch.chdir(tmp_git_repo)
+    runner.invoke(app, ["init"])
+    return tmp_git_repo
+
+
+def _read_conn(repo_path: Path) -> sqlite3.Connection:
+    """Open the ledger for reading with Row-based access (sqlite3.Row factory)."""
+    conn = get_connection(repo_path / ".ova" / "ledger.db")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _last_contract_id(repo_path: Path) -> str | None:
+    conn = _read_conn(repo_path)
+    try:
+        row = conn.execute(
+            "SELECT id FROM contracts ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        return row["id"] if row is not None else None
+    finally:
+        conn.close()
+
+
+def _valid_llm_contract_json() -> str:
+    return json.dumps(
+        {
+            "goal": "Replace IP-based login throttle with per-email throttle.",
+            "acceptance_criteria": [
+                {
+                    "id": "ac-1",
+                    "ordinal": 1,
+                    "statement": "Throttle key derives from email hash, not client IP",
+                    "evidence_type_required": "test",
+                    "criticality": "critical",
+                },
+                {
+                    "id": "ac-2",
+                    "ordinal": 2,
+                    "statement": "IPv6 addresses throttle correctly",
+                    "evidence_type_required": "test",
+                    "criticality": "critical",
+                },
+            ],
+            "non_goals": ["Do not change password-rate policy"],
+            "invariants": [
+                {
+                    "id": "I-1",
+                    "statement": "/admin still requires auth",
+                    "scope": "src/admin",
+                    "source_uri": "src/admin/middleware.ts:12",
+                }
+            ],
+            "affected_surfaces": ["src/auth/throttle.ts", "src/auth/login.ts"],
+            "likely_regressions": [
+                {"id": "R-1", "description": "billing path coupling", "source_uri": "PR #123"}
+            ],
+            "required_evidence": ["typecheck", "build", "test"],
+        }
+    )
+
+
+# ── contract: template mode ────────────────────────────────────────────────
+
+
+def test_contract_template_creates_draft_in_ledger(ova_repo: Path, runner: CliRunner) -> None:
+    result = runner.invoke(app, ["contract", "--template", "make login throttle per-email"])
+    assert result.exit_code == 0, result.output
+    cid = _last_contract_id(ova_repo)
+    assert cid is not None
+    conn = _read_conn(ova_repo)
+    try:
+        row = conn.execute(
+            "SELECT status, intent_raw FROM contracts WHERE id=?", (cid,)
+        ).fetchone()
+        assert row["status"] == "draft"
+        assert row["intent_raw"] == "make login throttle per-email"
+    finally:
+        conn.close()
+
+
+def test_contract_template_creates_contract_with_empty_goal(
+    ova_repo: Path, runner: CliRunner
+) -> None:
+    result = runner.invoke(app, ["contract", "--template", "test intent"])
+    assert result.exit_code == 0, result.output
+    cid = _last_contract_id(ova_repo)
+    conn = _read_conn(ova_repo)
+    try:
+        row = conn.execute("SELECT goal FROM contracts WHERE id=?", (cid,)).fetchone()
+        assert row["goal"] == ""
+    finally:
+        conn.close()
+
+
+def test_contract_template_renders_contract(ova_repo: Path, runner: CliRunner) -> None:
+    result = runner.invoke(app, ["contract", "--template", "test intent"])
+    assert result.exit_code == 0, result.output
+    assert "goal" in result.output.lower()
+    assert "criteria" in result.output.lower()
+
+
+def test_contract_template_approve_flag_creates_approved(
+    ova_repo: Path, runner: CliRunner
+) -> None:
+    result = runner.invoke(
+        app, ["contract", "--template", "--approve", "test intent"]
+    )
+    assert result.exit_code == 0, result.output
+    cid = _last_contract_id(ova_repo)
+    conn = _read_conn(ova_repo)
+    try:
+        row = conn.execute(
+            "SELECT status, human_approved, human_approved_by FROM contracts WHERE id=?",
+            (cid,),
+        ).fetchone()
+        assert row["status"] == "approved"
+        assert row["human_approved"] == 1
+        assert row["human_approved_by"] == "cli"
+    finally:
+        conn.close()
+
+
+def test_contract_template_json_outputs_valid_json(
+    ova_repo: Path, runner: CliRunner
+) -> None:
+    result = runner.invoke(
+        app, ["contract", "--template", "--json", "test intent"]
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["intent_raw"] == "test intent"
+    assert data["status"] == "draft"
+    assert data["goal"] == ""
+
+
+# ── contract: LLM mode (mocked gateway) ────────────────────────────────────
+
+
+def test_contract_llm_mode_with_mocked_gateway(ova_repo: Path, runner: CliRunner) -> None:
+    with patch("ova.cli.commands.contract.LLMGateway") as MockGW:
+        MockGW.return_value.call.return_value = _valid_llm_contract_json()
+        result = runner.invoke(app, ["contract", "make login throttle per-email"])
+    assert result.exit_code == 0, result.output
+    cid = _last_contract_id(ova_repo)
+    conn = _read_conn(ova_repo)
+    try:
+        row = conn.execute("SELECT goal FROM contracts WHERE id=?", (cid,)).fetchone()
+        assert "Replace IP-based login throttle" in row["goal"]
+    finally:
+        conn.close()
+    assert "Replace IP-based login throttle" in result.output
+
+
+def test_contract_llm_mode_json_output(ova_repo: Path, runner: CliRunner) -> None:
+    with patch("ova.cli.commands.contract.LLMGateway") as MockGW:
+        MockGW.return_value.call.return_value = _valid_llm_contract_json()
+        result = runner.invoke(
+            app, ["contract", "--json", "make login throttle per-email"]
+        )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["goal"].startswith("Replace IP-based")
+    assert len(data["acceptance_criteria"]) == 2
+
+
+def test_contract_llm_failure_suggests_template(ova_repo: Path, runner: CliRunner) -> None:
+    with patch("ova.cli.commands.contract.LLMGateway") as MockGW:
+        MockGW.return_value.call.return_value = "not valid json {{{"
+        result = runner.invoke(app, ["contract", "broken intent"])
+    assert result.exit_code == 1, result.output
+    assert "template" in result.output.lower()
+
+
+# ── approve command ────────────────────────────────────────────────────────
+
+
+def test_approve_sets_status_approved(ova_repo: Path, runner: CliRunner) -> None:
+    runner.invoke(app, ["contract", "--template", "intent to approve"])
+    cid = _last_contract_id(ova_repo)
+    result = runner.invoke(app, ["approve", cid])
+    assert result.exit_code == 0, result.output
+    conn = _read_conn(ova_repo)
+    try:
+        row = conn.execute(
+            "SELECT status, human_approved_by FROM contracts WHERE id=?", (cid,)
+        ).fetchone()
+        assert row["status"] == "approved"
+        assert row["human_approved_by"] == "cli"
+    finally:
+        conn.close()
+
+
+def test_approve_not_found_exit_1(ova_repo: Path, runner: CliRunner) -> None:
+    result = runner.invoke(app, ["approve", "oc-does-not-exist"])
+    assert result.exit_code == 1, result.output
+    assert "not found" in result.output.lower()

@@ -115,7 +115,6 @@ def write_default_config(ova_dir: Path) -> None:
 mode = "llm"
 provider = "anthropic"
 model = "claude-sonnet-4-20250514"
-base_url = null
 """
     (ova_dir / "config.toml").write_text(config_content)
 

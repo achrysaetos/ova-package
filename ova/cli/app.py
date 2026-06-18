@@ -32,6 +32,17 @@ def version() -> None:
 from ova.cli.commands.init import init_command
 app.command(name="init")(init_command)
 
+from ova.cli.commands.contract import contract_command, approve_command
+from ova.cli.commands.verify import verify_command
+from ova.cli.commands.check import check_command
+from ova.cli.commands.ledger import ledger_app
+
+app.command(name="contract")(contract_command)
+app.command(name="approve")(approve_command)
+app.command(name="verify")(verify_command)
+app.command(name="check")(check_command)
+app.add_typer(ledger_app, name="ledger")
+
 
 if __name__ == "__main__":
     app()
