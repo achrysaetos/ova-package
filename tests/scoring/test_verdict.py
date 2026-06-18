@@ -164,6 +164,26 @@ class TestVerdict:
         verdict, reason = determine_verdict(contract, [_cresult()], [_iresult()])
         assert verdict == Verdict.ship
 
+    def test_empty_criteria_is_needs_info(self):
+        """An approved contract with no criteria cannot be verified — it's invalid."""
+        contract = _approved_contract()
+        verdict, reason = determine_verdict(contract, [], [_iresult()])
+        assert verdict == Verdict.needs_info
+        assert "no acceptance criteria" in reason.lower()
+
+    def test_empty_invariants_is_needs_info(self):
+        """An approved contract with no invariants cannot be verified — it's invalid."""
+        contract = _approved_contract()
+        verdict, reason = determine_verdict(contract, [_cresult()], [])
+        assert verdict == Verdict.needs_info
+        assert "no invariants" in reason.lower()
+
+    def test_empty_both_is_needs_info(self):
+        """Empty criteria AND invariants → NEEDS_INFO, not SHIP."""
+        contract = _approved_contract()
+        verdict, reason = determine_verdict(contract, [], [])
+        assert verdict == Verdict.needs_info
+
     def test_failed_criterion_is_block(self):
         contract = _approved_contract()
         cr = _cresult(status=CriterionStatus.failed)

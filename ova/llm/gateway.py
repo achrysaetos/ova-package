@@ -106,12 +106,16 @@ class LLMGateway:
             api_key=os.environ.get(self.config.llm.api_key_env),
             base_url=self.config.llm.base_url,
         )
-        message = client.messages.create(
-            model=self.config.llm.model,
-            max_tokens=4096,
-            system=system_prompt,
-            messages=[{"role": "user", "content": json.dumps(user_payload)}],
-        )
+        try:
+            message = client.messages.create(
+                model=self.config.llm.model,
+                max_tokens=4096,
+                system=system_prompt,
+                messages=[{"role": "user", "content": json.dumps(user_payload)}],
+                timeout=60,
+            )
+        except anthropic.APITimeoutError as e:
+            raise TimeoutError(f"Anthropic API call timed out after 60s: {e}") from e
         return message.content[0].text
 
     def _call_openai(self, system_prompt: str, user_payload: dict) -> str:
@@ -126,13 +130,17 @@ class LLMGateway:
             api_key=os.environ.get(self.config.llm.api_key_env),
             base_url=self.config.llm.base_url,
         )
-        resp = client.chat.completions.create(
-            model=self.config.llm.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(user_payload)},
-            ],
-        )
+        try:
+            resp = client.chat.completions.create(
+                model=self.config.llm.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": json.dumps(user_payload)},
+                ],
+                timeout=60,
+            )
+        except openai.APITimeoutError as e:
+            raise TimeoutError(f"OpenAI API call timed out after 60s: {e}") from e
         return resp.choices[0].message.content or ""
 
     def _call_ollama(self, system_prompt: str, user_payload: dict) -> str:
@@ -146,11 +154,15 @@ class LLMGateway:
             ) from e
 
         client = openai.OpenAI(api_key="ollama", base_url=base_url)
-        resp = client.chat.completions.create(
-            model=self.config.llm.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(user_payload)},
-            ],
-        )
+        try:
+            resp = client.chat.completions.create(
+                model=self.config.llm.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": json.dumps(user_payload)},
+                ],
+                timeout=60,
+            )
+        except openai.APITimeoutError as e:
+            raise TimeoutError(f"Ollama API call timed out after 60s: {e}") from e
         return resp.choices[0].message.content or ""

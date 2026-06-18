@@ -96,7 +96,18 @@ class TypecheckVerifier(VerifierPlugin):
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=120,
             )
+        except subprocess.TimeoutExpired:
+            return [
+                make_evidence(
+                    self.id,
+                    self.kind,
+                    EvidenceResult.unknown,
+                    source_uri,
+                    payload={"error": "timeout after 120s", "command": cmd},
+                )
+            ]
         except Exception as exc:
             return [
                 make_evidence(

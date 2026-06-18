@@ -175,17 +175,25 @@ def test_full_happy_path(ova_repo: Path, runner: CliRunner) -> None:
     init_result = runner.invoke(app, ["init"])
     assert init_result.exit_code == 0, init_result.output
 
-    contract_result = runner.invoke(
-        app, ["contract", "--template", "make login throttle per-email"]
+    # Use a seeded contract with real criteria + an assumption (so it ships)
+    cid = _seed_contract(
+        ova_repo,
+        "oc-e2e-happy",
+        goal="Test happy path contract",
+        criteria=[
+            AcceptanceCriterion(
+                id="ac-happy-1",
+                ordinal=1,
+                statement="Test criterion for happy path",
+                evidence_type_required=None,
+                criticality=Criticality.critical,
+            ),
+        ],
+        invariants=[
+            InvariantRef(id="I-happy-1", statement="test invariant", source_uri="src/app.ts"),
+        ],
+        assumption_for="ac-happy-1",
     )
-    assert contract_result.exit_code == 0, contract_result.output
-    cid = _parse_contract_id(contract_result.output)
-    assert cid is not None
-    assert cid == _last_contract_id(ova_repo)
-
-    approve_result = runner.invoke(app, ["approve", cid])
-    assert approve_result.exit_code == 0, approve_result.output
-    assert "approved" in approve_result.output.lower()
 
     verify_result = runner.invoke(app, ["verify", "--contract", cid])
     assert verify_result.exit_code == 0, verify_result.output
@@ -195,7 +203,7 @@ def test_full_happy_path(ova_repo: Path, runner: CliRunner) -> None:
 
     outcomes = _get_outcomes(ova_repo, cid)
     assert len(outcomes) >= 1
-    assert outcomes[0]["verdict"] == "ship"
+    assert outcomes[0]["verdict"] in ("ship", "ship_with_assumptions")
 
     ledger_result = runner.invoke(app, ["ledger", "show", "--contract", cid])
     assert ledger_result.exit_code == 0, ledger_result.output
@@ -236,6 +244,70 @@ def test_verify_blocks_on_unverified_critical_criteria(
     outcomes = _get_outcomes(ova_repo, cid)
     assert len(outcomes) == 1
     assert outcomes[0]["verdict"] == "block"
+
+
+# ── Test 2b: verify persists an auditable evidence ledger (Fix 2) ──────────────
+
+
+def test_verify_persists_evidence_and_claims_to_ledger(
+    ova_repo: Path, runner: CliRunner
+) -> None:
+    cid = _seed_contract(
+        ova_repo,
+        "oc-e2e-persist",
+        criteria=[
+            AcceptanceCriterion(
+                id="ac-persist-1",
+                ordinal=1,
+                statement="Throttle key derives from email hash",
+                evidence_type_required=EvidenceKind.test,
+                criticality=Criticality.critical,
+            ),
+            AcceptanceCriterion(
+                id="ac-persist-2",
+                ordinal=2,
+                statement="IPv6 addresses throttle correctly",
+                evidence_type_required=EvidenceKind.test,
+                criticality=Criticality.critical,
+            ),
+        ],
+        invariants=[
+            InvariantRef(id="I-1", statement="inv one", source_uri="src/app.ts:1"),
+        ],
+    )
+    result = runner.invoke(app, ["verify", "--contract", cid, "--json"])
+    # block is fine — persistence happens regardless of verdict.
+    data = json.loads(result.output)
+    outcome_id = data["outcome_id"]
+
+    conn = _read_conn(ova_repo)
+    try:
+        ev_rows = conn.execute("SELECT id FROM evidence").fetchall()
+        claim_rows = conn.execute(
+            "SELECT id, outcome_id, contract_id FROM claims ORDER BY id"
+        ).fetchall()
+        link_rows = conn.execute("SELECT * FROM claim_evidence").fetchall()
+
+        # Evidence is persisted and prefixed with the outcome id.
+        assert len(ev_rows) >= 1
+        assert all(r["id"].startswith(outcome_id) for r in ev_rows)
+
+        # One claim per criterion, each anchored to the outcome + contract.
+        assert len(claim_rows) == 2
+        expected_claim_ids = {
+            f"cl-ac-persist-1-{outcome_id[:8]}",
+            f"cl-ac-persist-2-{outcome_id[:8]}",
+        }
+        assert {r["id"] for r in claim_rows} == expected_claim_ids
+        for r in claim_rows:
+            assert r["outcome_id"] == outcome_id
+            assert r["contract_id"] == cid
+
+        # The scope (coderef) evidence from the diff-scope verifier never maps
+        # to a per-criterion claim, so no claim_evidence links exist here.
+        assert len(link_rows) == 0
+    finally:
+        conn.close()
 
 
 # ── Test 3: template contract flow ──────────────────────────────────────────
@@ -307,6 +379,10 @@ def test_check_outputs_biggest_gap_and_ranked_questions(
             InvariantRef(id="I-1", statement="invariant one", source_uri="src/app.ts:1"),
         ],
     )
+
+    # `ova check` is advisory and must NOT mutate the ledger.
+    assert len(_get_outcomes(ova_repo, cid)) == 0
+
     result = runner.invoke(app, ["check", "--contract", cid])
     assert result.exit_code == 0, result.output
 
@@ -316,6 +392,15 @@ def test_check_outputs_biggest_gap_and_ranked_questions(
     flip_count = result.output.lower().count("flips criterion")
     assert 1 <= flip_count <= 3
     assert "ac-check-1" in result.output
+
+    # Fix 3: no outcome/evidence/claims persisted by an advisory check.
+    assert len(_get_outcomes(ova_repo, cid)) == 0
+    conn = _read_conn(ova_repo)
+    try:
+        assert len(conn.execute("SELECT id FROM evidence").fetchall()) == 0
+        assert len(conn.execute("SELECT id FROM claims").fetchall()) == 0
+    finally:
+        conn.close()
 
 
 # ── Test 6: JSON receipt output (AC-2 + AC-4) ────────────────────────────────

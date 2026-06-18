@@ -80,6 +80,13 @@ def determine_verdict(
     if contract.status != ContractStatus.approved:
         return Verdict.needs_info, "contract not approved"
 
+    # Reject invalid contracts: empty criteria or invariants
+    if not criteria_results:
+        return Verdict.needs_info, "contract has no acceptance criteria — fill in the contract"
+
+    if not invariant_results:
+        return Verdict.needs_info, "contract has no invariants — fill in the contract"
+
     # Hard blocks (law 1 + law 2)
     for cr in criteria_results:
         if cr.status == CriterionStatus.failed:

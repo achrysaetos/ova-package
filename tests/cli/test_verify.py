@@ -21,7 +21,9 @@ from ova.models import (
     Contract,
     ContractStatus,
     Criticality,
+    Evidence,
     EvidenceKind,
+    EvidenceResult,
     InvariantRef,
 )
 
@@ -79,6 +81,20 @@ def _seed_approved_contract(
         conn.close()
 
 
+def _passing_test_evidence() -> list[Evidence]:
+    """Mock evidence that passes — maps to criteria with evidence_type_required=test."""
+    return [
+        Evidence(
+            id="ev-pass-1",
+            kind=EvidenceKind.test,
+            result=EvidenceResult.pass_,
+            source_uri="test://passing",
+            content_hash="h1",
+            verifier_id="unit-test",
+        ),
+    ]
+
+
 # ── exit codes ─────────────────────────────────────────────────────────────
 
 
@@ -89,8 +105,8 @@ def test_verify_contract_not_found_exit_1(ova_repo: Path, runner: CliRunner) -> 
 
 
 def test_verify_ship_exit_0(ova_repo: Path, runner: CliRunner) -> None:
-    cid = _seed_approved_contract(ova_repo, contract_id="oc-ship", with_criteria=False)
-    with patch("ova.services.verify.VerifierRunner.run_all", return_value=[]):
+    cid = _seed_approved_contract(ova_repo, contract_id="oc-ship", with_criteria=True)
+    with patch("ova.services.verify.VerifierRunner.run_all", return_value=_passing_test_evidence()):
         result = runner.invoke(app, ["verify", "--contract", cid])
     assert result.exit_code == 0, result.output
 
@@ -117,8 +133,8 @@ def test_verify_renders_receipt(ova_repo: Path, runner: CliRunner) -> None:
 
 
 def test_verify_json_output(ova_repo: Path, runner: CliRunner) -> None:
-    cid = _seed_approved_contract(ova_repo, contract_id="oc-json", with_criteria=False)
-    with patch("ova.services.verify.VerifierRunner.run_all", return_value=[]):
+    cid = _seed_approved_contract(ova_repo, contract_id="oc-json", with_criteria=True)
+    with patch("ova.services.verify.VerifierRunner.run_all", return_value=_passing_test_evidence()):
         result = runner.invoke(app, ["verify", "--contract", cid, "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
@@ -139,8 +155,8 @@ def test_verify_json_block_output(ova_repo: Path, runner: CliRunner) -> None:
 
 
 def test_verify_quick_flag_accepted(ova_repo: Path, runner: CliRunner) -> None:
-    cid = _seed_approved_contract(ova_repo, contract_id="oc-quick", with_criteria=False)
-    with patch("ova.services.verify.VerifierRunner.run_all", return_value=[]) as mock_run:
+    cid = _seed_approved_contract(ova_repo, contract_id="oc-quick", with_criteria=True)
+    with patch("ova.services.verify.VerifierRunner.run_all", return_value=_passing_test_evidence()) as mock_run:
         result = runner.invoke(app, ["verify", "--contract", cid, "--quick"])
     assert result.exit_code == 0, result.output
     mock_run.assert_called_once()

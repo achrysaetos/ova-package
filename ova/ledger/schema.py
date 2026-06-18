@@ -161,6 +161,35 @@ CREATE TABLE IF NOT EXISTS source_index (
     content_hash    TEXT NOT NULL,
     last_indexed    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+
+-- ── Append-only enforcement (DB-level triggers) ──────────────────────────
+-- evidence and verified_outcomes are append-only by PRD guarantee. The
+-- repository avoids update/delete methods, but the DB must enforce it so a
+-- rogue migration or direct SQL cannot mutate history. INSERT is allowed;
+-- UPDATE and DELETE are aborted.
+CREATE TRIGGER IF NOT EXISTS no_update_evidence
+    BEFORE UPDATE ON evidence
+BEGIN
+    SELECT RAISE(ABORT, 'evidence is append-only — UPDATE not allowed');
+END;
+
+CREATE TRIGGER IF NOT EXISTS no_delete_evidence
+    BEFORE DELETE ON evidence
+BEGIN
+    SELECT RAISE(ABORT, 'evidence is append-only — DELETE not allowed');
+END;
+
+CREATE TRIGGER IF NOT EXISTS no_update_verified_outcomes
+    BEFORE UPDATE ON verified_outcomes
+BEGIN
+    SELECT RAISE(ABORT, 'verified_outcomes is append-only — UPDATE not allowed');
+END;
+
+CREATE TRIGGER IF NOT EXISTS no_delete_verified_outcomes
+    BEFORE DELETE ON verified_outcomes
+BEGIN
+    SELECT RAISE(ABORT, 'verified_outcomes is append-only — DELETE not allowed');
+END;
 """
 
 

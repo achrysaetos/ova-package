@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -112,6 +113,17 @@ class TestTypecheckVerifier:
         assert "npx not found" in ev[0].payload["error"]
 
     @patch("ova.verifiers.typecheck.subprocess.run")
+    def test_run_unknown_on_timeout(self, mock_run, tmp_path: Path) -> None:
+        (tmp_path / "tsconfig.json").write_text("{}")
+        mock_run.side_effect = subprocess.TimeoutExpired(cmd=["tsc"], timeout=120)
+        ev = TypecheckVerifier().run(_ctx(tmp_path, language="typescript"))
+        assert ev[0].result == EvidenceResult.unknown
+        assert "timeout after 120s" in ev[0].payload["error"]
+        # timeout kwarg must be passed so the subprocess can actually time out.
+        _, kwargs = mock_run.call_args
+        assert kwargs.get("timeout") == 120
+
+    @patch("ova.verifiers.typecheck.subprocess.run")
     def test_run_python_uses_mypy(self, mock_run, tmp_path: Path) -> None:
         (tmp_path / "mypy.ini").write_text("[mypy]\n")
         mock_run.return_value = _completed(0)
@@ -189,6 +201,16 @@ class TestBuildVerifier:
         assert "boom" in ev[0].payload["error"]
 
     @patch("ova.verifiers.build.subprocess.run")
+    def test_run_unknown_on_timeout(self, mock_run, tmp_path: Path) -> None:
+        (tmp_path / "Cargo.toml").write_text("[package]\nname='x'\n")
+        mock_run.side_effect = subprocess.TimeoutExpired(cmd=["cargo"], timeout=120)
+        ev = BuildVerifier().run(_ctx(tmp_path, language="rust"))
+        assert ev[0].result == EvidenceResult.unknown
+        assert "timeout after 120s" in ev[0].payload["error"]
+        _, kwargs = mock_run.call_args
+        assert kwargs.get("timeout") == 120
+
+    @patch("ova.verifiers.build.subprocess.run")
     def test_run_go(self, mock_run, tmp_path: Path) -> None:
         (tmp_path / "go.mod").write_text("module x\n")
         mock_run.return_value = _completed(0)
@@ -262,6 +284,16 @@ class TestLintVerifier:
         assert ev[0].result == EvidenceResult.unknown
         assert "ruff missing" in ev[0].payload["error"]
 
+    @patch("ova.verifiers.lint.subprocess.run")
+    def test_run_unknown_on_timeout(self, mock_run, tmp_path: Path) -> None:
+        (tmp_path / "ruff.toml").write_text("[lint]\n")
+        mock_run.side_effect = subprocess.TimeoutExpired(cmd=["ruff"], timeout=120)
+        ev = LintVerifier().run(_ctx(tmp_path, language="python"))
+        assert ev[0].result == EvidenceResult.unknown
+        assert "timeout after 120s" in ev[0].payload["error"]
+        _, kwargs = mock_run.call_args
+        assert kwargs.get("timeout") == 120
+
 
 # ── UnitTestVerifier ───────────────────────────────────────────────────────
 
@@ -325,6 +357,15 @@ class TestUnitTestVerifier:
         ev = UnitTestVerifier().run(_ctx(tmp_path, language="python", test_framework="pytest"))
         assert ev[0].result == EvidenceResult.unknown
         assert "pytest gone" in ev[0].payload["error"]
+
+    @patch("ova.verifiers.unit_test.subprocess.run")
+    def test_run_unknown_on_timeout(self, mock_run, tmp_path: Path) -> None:
+        mock_run.side_effect = subprocess.TimeoutExpired(cmd=["pytest"], timeout=120)
+        ev = UnitTestVerifier().run(_ctx(tmp_path, language="python", test_framework="pytest"))
+        assert ev[0].result == EvidenceResult.unknown
+        assert "timeout after 120s" in ev[0].payload["error"]
+        _, kwargs = mock_run.call_args
+        assert kwargs.get("timeout") == 120
 
     @patch("ova.verifiers.unit_test.subprocess.run")
     def test_run_jest(self, mock_run, tmp_path: Path) -> None:

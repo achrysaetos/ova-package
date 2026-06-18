@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+from unittest.mock import MagicMock
+
 import pytest
 
 from ova.config import (
@@ -45,6 +48,36 @@ def local_only_policy() -> PolicyConfig:
 @pytest.fixture
 def gateway(llm_config: LLMConfig, redacted_policy: PolicyConfig) -> LLMGateway:
     return LLMGateway(Config(llm=llm_config, policy=redacted_policy))
+
+
+@pytest.fixture
+def openai_gateway(redacted_policy: PolicyConfig) -> LLMGateway:
+    return LLMGateway(
+        Config(
+            llm=LLMConfig(
+                mode="llm",
+                provider="openai",
+                model="gpt-4o",
+                api_key_env="OPENAI_API_KEY",
+            ),
+            policy=redacted_policy,
+        )
+    )
+
+
+@pytest.fixture
+def ollama_gateway(redacted_policy: PolicyConfig) -> LLMGateway:
+    return LLMGateway(
+        Config(
+            llm=LLMConfig(
+                mode="local",
+                provider="ollama",
+                model="llama3",
+                api_key_env="OLLAMA_API_KEY",
+            ),
+            policy=redacted_policy,
+        )
+    )
 
 
 def _local_only(config: Config) -> LLMGateway:
@@ -232,3 +265,97 @@ class TestIsAvailable:
             )
         )
         assert gw.is_available() is True
+
+
+# ── provider timeouts ────────────────────────────────────────────────────────
+
+
+def _fake_anthropic_module() -> MagicMock:
+    """A fake `anthropic` module capturing the create() kwargs."""
+    fake = MagicMock()
+
+    class APITimeoutError(Exception):
+        pass
+
+    fake.APITimeoutError = APITimeoutError
+
+    def _create(**kwargs):
+        msg = MagicMock()
+        msg.content = [MagicMock(text="llm response")]
+        return msg
+
+    fake.Anthropic.return_value.messages.create.side_effect = _create
+    return fake
+
+
+def _fake_openai_module() -> MagicMock:
+    """A fake `openai` module capturing the create() kwargs."""
+    fake = MagicMock()
+
+    class APITimeoutError(Exception):
+        pass
+
+    fake.APITimeoutError = APITimeoutError
+
+    def _create(**kwargs):
+        resp = MagicMock()
+        resp.choices = [MagicMock()]
+        resp.choices[0].message.content = "llm response"
+        return resp
+
+    fake.OpenAI.return_value.chat.completions.create.side_effect = _create
+    return fake
+
+
+class TestProviderTimeouts:
+    def test_anthropic_create_passes_timeout_60(
+        self, gateway: LLMGateway, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = _fake_anthropic_module()
+        monkeypatch.setitem(sys.modules, "anthropic", fake)
+        out = gateway._call_anthropic("system", {"intent": "x"})
+        assert out == "llm response"
+        _, kwargs = fake.Anthropic.return_value.messages.create.call_args
+        assert kwargs.get("timeout") == 60
+
+    def test_anthropic_raises_timeout_error_on_api_timeout(
+        self, gateway: LLMGateway, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = _fake_anthropic_module()
+        fake.Anthropic.return_value.messages.create.side_effect = fake.APITimeoutError(
+            "timed out"
+        )
+        monkeypatch.setitem(sys.modules, "anthropic", fake)
+        with pytest.raises(TimeoutError, match="timed out"):
+            gateway._call_anthropic("system", {"intent": "x"})
+
+    def test_openai_create_passes_timeout_60(
+        self, openai_gateway: LLMGateway, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = _fake_openai_module()
+        monkeypatch.setitem(sys.modules, "openai", fake)
+        out = openai_gateway._call_openai("system", {"intent": "x"})
+        assert out == "llm response"
+        _, kwargs = fake.OpenAI.return_value.chat.completions.create.call_args
+        assert kwargs.get("timeout") == 60
+
+    def test_openai_raises_timeout_error_on_api_timeout(
+        self, openai_gateway: LLMGateway, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = _fake_openai_module()
+        fake.OpenAI.return_value.chat.completions.create.side_effect = fake.APITimeoutError(
+            "timed out"
+        )
+        monkeypatch.setitem(sys.modules, "openai", fake)
+        with pytest.raises(TimeoutError, match="timed out"):
+            openai_gateway._call_openai("system", {"intent": "x"})
+
+    def test_ollama_create_passes_timeout_60(
+        self, ollama_gateway: LLMGateway, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = _fake_openai_module()
+        monkeypatch.setitem(sys.modules, "openai", fake)
+        out = ollama_gateway._call_ollama("system", {"intent": "x"})
+        assert out == "llm response"
+        _, kwargs = fake.OpenAI.return_value.chat.completions.create.call_args
+        assert kwargs.get("timeout") == 60

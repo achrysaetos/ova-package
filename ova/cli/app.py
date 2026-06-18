@@ -36,12 +36,21 @@ from ova.cli.commands.contract import contract_command, approve_command
 from ova.cli.commands.verify import verify_command
 from ova.cli.commands.check import check_command
 from ova.cli.commands.ledger import ledger_app
+from ova.cli.commands.memory import memory_app
 
-app.command(name="contract")(contract_command)
+# `ova contract "<intent>"` compiles an intent; `ova contract approve <id>`
+# (PRD §11) approves a draft. allow_extra_args lets the free-form intent ride
+# alongside the approve subcommand-style invocation.
+app.command(
+    name="contract",
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+)(contract_command)
+# Backward-compat alias for `ova contract approve <id>`.
 app.command(name="approve")(approve_command)
 app.command(name="verify")(verify_command)
 app.command(name="check")(check_command)
 app.add_typer(ledger_app, name="ledger")
+app.add_typer(memory_app, name="memory")
 
 from ova.cli.commands.recall import recall_command
 app.command(name="recall")(recall_command)

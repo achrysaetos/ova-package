@@ -319,6 +319,36 @@ def test_evidence_exposes_no_update_or_delete_method():
     assert not hasattr(repo, "delete_evidence")
 
 
+# ── append-only enforcement at the DB level (triggers) ───────────────────────
+
+
+def test_evidence_cannot_be_updated_via_raw_sql(tmp_ledger):
+    """The DB-level trigger must block UPDATE on evidence, not just the repository."""
+    repo = LedgerRepository(tmp_ledger)
+    repo.create_evidence(_evidence(id="ev-1"))
+    with pytest.raises(sqlite3.IntegrityError):
+        tmp_ledger.execute("UPDATE evidence SET result='fail' WHERE id='ev-1'")
+
+
+def test_evidence_cannot_be_deleted_via_raw_sql(tmp_ledger):
+    """The DB-level trigger must block DELETE on evidence."""
+    repo = LedgerRepository(tmp_ledger)
+    repo.create_evidence(_evidence(id="ev-1"))
+    with pytest.raises(sqlite3.IntegrityError):
+        tmp_ledger.execute("DELETE FROM evidence WHERE id='ev-1'")
+
+
+def test_evidence_insert_still_works_with_triggers(tmp_ledger):
+    """Triggers must block only UPDATE/DELETE — INSERT must still succeed."""
+    repo = LedgerRepository(tmp_ledger)
+    result = repo.create_evidence(_evidence(id="ev-insert"))
+    assert result.id == "ev-insert"
+    row = tmp_ledger.execute(
+        "SELECT result FROM evidence WHERE id=?", ("ev-insert",)
+    ).fetchone()
+    assert row["result"] == "pass"
+
+
 # ── create_outcome (append-only) ─────────────────────────────────────────────
 
 
@@ -353,6 +383,39 @@ def test_outcome_exposes_no_update_or_delete_method():
     repo = LedgerRepository.__new__(LedgerRepository)
     assert not hasattr(repo, "update_outcome")
     assert not hasattr(repo, "delete_outcome")
+
+
+# ── outcome append-only enforcement at the DB level (triggers) ───────────────
+
+
+def test_outcome_cannot_be_updated_via_raw_sql(tmp_ledger, sample_contract):
+    """The DB-level trigger must block UPDATE on verified_outcomes."""
+    repo = LedgerRepository(tmp_ledger)
+    repo.create_contract(sample_contract)
+    repo.create_outcome(_outcome(id="vo-1"))
+    with pytest.raises(sqlite3.IntegrityError):
+        tmp_ledger.execute("UPDATE verified_outcomes SET verdict='block' WHERE id='vo-1'")
+
+
+def test_outcome_cannot_be_deleted_via_raw_sql(tmp_ledger, sample_contract):
+    """The DB-level trigger must block DELETE on verified_outcomes."""
+    repo = LedgerRepository(tmp_ledger)
+    repo.create_contract(sample_contract)
+    repo.create_outcome(_outcome(id="vo-1"))
+    with pytest.raises(sqlite3.IntegrityError):
+        tmp_ledger.execute("DELETE FROM verified_outcomes WHERE id='vo-1'")
+
+
+def test_outcome_insert_still_works_with_triggers(tmp_ledger, sample_contract):
+    """Triggers must block only UPDATE/DELETE — INSERT must still succeed."""
+    repo = LedgerRepository(tmp_ledger)
+    repo.create_contract(sample_contract)
+    result = repo.create_outcome(_outcome(id="vo-insert"))
+    assert result.id == "vo-insert"
+    row = tmp_ledger.execute(
+        "SELECT verdict FROM verified_outcomes WHERE id=?", ("vo-insert",)
+    ).fetchone()
+    assert row["verdict"] == "ship"
 
 
 # ── list_outcomes ────────────────────────────────────────────────────────────

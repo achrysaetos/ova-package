@@ -33,7 +33,11 @@ class CheckService:
         repo_root: Path | str = ".",
         diff_ref: str = "HEAD",
     ) -> CheckResult:
-        """Return biggest gap, ranked questions, and scope drift."""
+        """Return biggest gap, ranked questions, and scope drift.
+
+        Advisory / during-work: read-only. Never persists outcomes, evidence,
+        or claims to the ledger — it only runs the verifiers in memory.
+        """
         contract = self.repo.get_contract(contract_id)
         if contract is None:
             return CheckResult(
@@ -43,16 +47,16 @@ class CheckService:
                 scope_drift=[],
             )
 
-        # Run a quick verify to get current statuses
-        receipt = self.verify_service.verify(
-            contract_id, repo_root=repo_root, diff_ref=diff_ref, quick=True
+        # Run verifiers + map to results in memory only (no persistence).
+        _evidence, criterion_results, invariant_results, scope_check = (
+            self.verify_service._run_and_map(
+                contract, repo_root, diff_ref, quick=True
+            )
         )
 
-        biggest_gap = find_biggest_gap(
-            receipt.criteria_results, receipt.invariant_results
-        )
-        questions = self._generate_questions(receipt.criteria_results, contract)
-        scope_drift = receipt.scope_check.drifted
+        biggest_gap = find_biggest_gap(criterion_results, invariant_results)
+        questions = self._generate_questions(criterion_results, contract)
+        scope_drift = scope_check.drifted
 
         next_prompt = questions[0].prompt if questions else None
 
